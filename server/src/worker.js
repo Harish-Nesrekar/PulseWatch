@@ -2,6 +2,7 @@ const {
   testConnection,
   closePool
 } = require('./db');
+const { getConfig } = require('./config/env');
 const { startMonitorWorker } = require('./services/monitor');
 const { createAlertManager } = require('./services/alerts');
 const {
@@ -17,9 +18,10 @@ async function start() {
     await testConnection();
     if (shutdownPromise) return;
    worker = startMonitorWorker({
-  alertManager: createAlertManager(),
-  onCycleCompleted: processPendingPushDeliveries
-});
+      intervalMs: getConfig().monitorWorkerIntervalMs,
+      alertManager: createAlertManager(),
+      onCycleCompleted: processPendingPushDeliveries
+    });
     await worker.ready;
   } catch (error) {
     logger.error('worker', 'worker startup failed', { error });

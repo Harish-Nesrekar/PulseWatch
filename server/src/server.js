@@ -126,9 +126,10 @@ async function startServer() {
 
     if (config.monitorWorkerEnabled) {
       monitorWorker = startMonitorWorker({
-  alertManager,
-  onCycleCompleted: processPendingPushDeliveries
-});
+        intervalMs: config.monitorWorkerIntervalMs,
+        alertManager,
+        onCycleCompleted: processPendingPushDeliveries
+      });
       await monitorWorker.ready;
     }
     if (shutdownPromise) return;

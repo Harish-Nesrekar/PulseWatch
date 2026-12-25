@@ -56,6 +56,8 @@ const envSchema = z.object({
 
   MONITOR_TIMEOUT_MS: integerSetting(10000, 1, 60000),
   MONITOR_CONCURRENCY: integerSetting(5, 1, 25),
+  MONITOR_RETRY_ATTEMPTS: integerSetting(1, 1, 3),
+  MONITOR_WORKER_INTERVAL_MS: integerSetting(15000, 1000, 60000),
   MONITOR_WORKER_ENABLED: z.enum(['true', 'false']).default('true')
 });
 
@@ -572,6 +574,8 @@ function loadConfig(source = process.env) {
     skipEmail: raw.SKIP_EMAIL === 'true',
     monitorTimeoutMs: raw.MONITOR_TIMEOUT_MS,
     monitorConcurrency: raw.MONITOR_CONCURRENCY,
+    monitorRetryAttempts: raw.MONITOR_RETRY_ATTEMPTS,
+    monitorWorkerIntervalMs: raw.MONITOR_WORKER_INTERVAL_MS,
     monitorWorkerEnabled: raw.MONITOR_WORKER_ENABLED === 'true'
   };
 }

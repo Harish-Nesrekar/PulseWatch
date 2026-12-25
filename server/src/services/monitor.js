@@ -7,21 +7,25 @@ const { pool } = require('../db');
 const { getConfig } = require('../config/env');
 const logger = require('../utils/logger');
 const { validatePublicUrl } = require('./ssrf');
+const { persistIncidentEvent } = require('./incident-events');
 
 const REDIRECT_STATUSES = [301, 302, 303, 307, 308];
 const MAX_REDIRECTS = 3;
 const MAX_MONITOR_TIMEOUT_MS = 60000;
+const MAX_TIMER_MS = 2147483647;
+
+function normalizeTimerMs(value, fallback, maximum = MAX_TIMER_MS) {
+  const number = Number(value);
+  if (!Number.isSafeInteger(number) || number < 1) return fallback;
+  return Math.min(number, maximum);
+}
 
 function mysqlDate(date = new Date()) {
   return date.toISOString().slice(0, 23).replace('T', ' ');
 }
 
 function getPositiveNumber(value, fallback) {
-  const number = Number(value);
-
-  return Number.isFinite(number) && number > 0
-    ? Math.min(number, MAX_MONITOR_TIMEOUT_MS)
-    : fallback;
+  return normalizeTimerMs(value, fallback, MAX_MONITOR_TIMEOUT_MS);
 }
 
 function getThreshold(value, fallback) {
@@ -30,6 +34,26 @@ function getThreshold(value, fallback) {
   return Number.isInteger(number) && number >= 1 && number <= 20
     ? number
     : fallback;
+}
+
+function classifyHealthCheckError(message) {
+  const text = String(message || '').toLowerCase();
+  if (text.includes('timed out') || text.includes('timeout')) return 'timeout';
+  if (text.includes('private') || text.includes('reserved') || text.includes('ssrf')) return 'ssrf_blocked';
+  if (text.includes('resolve') || text.includes('dns') || text.includes('enotfound') || text.includes('eai_again')) return 'dns';
+  if (text.includes('certificate') || text.includes('cert') || text.includes('ssl') || text.includes('tls')) return 'tls';
+  if (text.includes('redirect')) return 'redirect';
+  if (text.includes('econnrefused') || text.includes('connection') || text.includes('socket')) return 'connection';
+  return 'health_check_failed';
+}
+
+function retryableHealthCheckError(errorType) {
+  return ['timeout', 'dns', 'tls', 'connection'].includes(errorType);
+}
+
+function waitForRetry(attempt) {
+  const delayMs = Math.min(250 * (2 ** Math.max(0, attempt - 1)), 2500);
+  return new Promise(resolve => setTimeout(resolve, delayMs));
 }
 
 function transitionMonitorState(monitor, checkStatus) {
@@ -159,6 +183,7 @@ async function performHealthCheck(monitor, options = {}) {
   let status = 'DOWN';
   let statusCode = null;
   let error = null;
+  let errorType = null;
   let metadata = null;
 
   let target = monitor.url;
@@ -206,6 +231,7 @@ async function performHealthCheck(monitor, options = {}) {
 
       if (status === 'DOWN') {
         error = `Expected HTTP ${expectedStatus}, received ${statusCode}`;
+        errorType = 'http_status';
       }
 
       break;
@@ -215,6 +241,7 @@ async function performHealthCheck(monitor, options = {}) {
       err.message === 'Request timed out'
         ? err.message
         : err.message || 'Health check failed';
+    errorType = classifyHealthCheckError(error);
   }
 
   return {
@@ -222,6 +249,7 @@ async function performHealthCheck(monitor, options = {}) {
     statusCode,
     latency: Date.now() - started,
     error,
+    errorType,
     metadata,
     checkedAt: mysqlDate()
   };
@@ -435,8 +463,9 @@ async function saveCheckResult(monitorId, leaseToken, result) {
     // Keep the related incident ID so notifications can deep-link to it.
     let incidentId = null;
 
-    // Create or update an incident while the monitor is confirmed DOWN.
-    if (nextStatus === 'DOWN' && result.status === 'DOWN') {
+    // Create an incident only on a confirmed transition. A manually resolved
+    // incident must not be recreated on every check while the monitor stays down.
+    if (transitionedToDown) {
       const [activeIncidents] = await connection.execute(
         `
         SELECT id
@@ -474,6 +503,12 @@ async function saveCheckResult(monitorId, leaseToken, result) {
             result.checkedAt
           ]
         );
+
+        await persistIncidentEvent(connection, {
+          incidentId,
+          eventType: 'CREATED',
+          message: result.error || 'Health check failed'
+        });
       } else {
         incidentId = activeIncidents[0].id;
 
@@ -558,13 +593,14 @@ async function saveCheckResult(monitorId, leaseToken, result) {
         FROM incidents
         WHERE monitor_id = ?
           AND status IN ('OPEN', 'ACKNOWLEDGED')
-        LIMIT 1
         FOR UPDATE
         `,
         [monitorId]
       );
 
       const recoveredIncidentId = activeIncidents[0]?.id || null;
+      const recoveryMessage =
+        `Automatically resolved after ${recoveryThreshold} consecutive successful health checks.`;
 
       // Resolve the active incident in the same transaction.
       await connection.execute(
@@ -580,10 +616,18 @@ async function saveCheckResult(monitorId, leaseToken, result) {
         `,
         [
           result.checkedAt,
-          `Automatically resolved after ${recoveryThreshold} consecutive successful health checks.`,
+          recoveryMessage,
           monitorId
         ]
       );
+
+      for (const activeIncident of activeIncidents) {
+        await persistIncidentEvent(connection, {
+          incidentId: activeIncident.id,
+          eventType: 'RESOLVED',
+          message: recoveryMessage
+        });
+      }
 
       // Create the recovery notification.
       const eventKey = createHash('sha256')
@@ -703,7 +747,32 @@ async function runCheck(monitor, options = {}) {
   }
 
   try {
-    const result = await performHealthCheck(monitor, options);
+    const attempts = normalizeTimerMs(
+      options.retryAttempts ?? getConfig().monitorRetryAttempts,
+      1,
+      3
+    );
+
+    let result = await performHealthCheck(monitor, options);
+
+    for (let attempt = 2; attempt <= attempts; attempt += 1) {
+      if (
+        result.status === 'UP' ||
+        !retryableHealthCheckError(result.errorType)
+      ) {
+        break;
+      }
+
+      await waitForRetry(attempt);
+      result = await performHealthCheck(monitor, options);
+      result.attemptNumber = attempt;
+    }
+
+    result.metadata = {
+      ...(result.metadata || {}),
+      errorType: result.errorType,
+      attemptNumber: result.attemptNumber || 1
+    };
 
     return await saveCheckResult(
       monitorId,
@@ -717,6 +786,7 @@ async function runCheck(monitor, options = {}) {
 }
 
 let cyclePromise = null;
+let activeWorkerInstance = null;
 
 async function runDueChecks(options = {}) {
   if (cyclePromise) {
@@ -756,6 +826,24 @@ async function runDueChecks(options = {}) {
         `
       );
 
+      const nowMs = Date.now();
+      const schedulingDelayMs = dueMonitors.reduce((maximum, monitor) => {
+        if (!monitor.last_checked_at) return Math.max(maximum, 0);
+        const lastChecked = new Date(
+          String(monitor.last_checked_at).replace(' ', 'T') + 'Z'
+        ).getTime();
+        if (!Number.isFinite(lastChecked)) return maximum;
+        const dueAt = lastChecked + Number(monitor.interval_seconds) * 1000;
+        return Math.max(maximum, Math.max(0, nowMs - dueAt));
+      }, 0);
+
+      if (dueMonitors.length > 0) {
+        logger.info('worker', 'monitor scheduling cycle', {
+          dueCount: dueMonitors.length,
+          maxSchedulingDelayMs: schedulingDelayMs
+        });
+      }
+
       await Promise.all(
         dueMonitors.map(async monitor => {
           try {
@@ -789,7 +877,18 @@ async function runDueChecks(options = {}) {
 }
 
 function startMonitorWorker(options = {}) {
-  const intervalMs = getPositiveNumber(options.intervalMs, 15000);
+  if (activeWorkerInstance) {
+    logger.warn('monitor', 'monitor worker already running in this process', {
+      workerId: activeWorkerInstance.workerId
+    });
+    return activeWorkerInstance;
+  }
+
+  const intervalMs = normalizeTimerMs(
+    options.intervalMs ?? getConfig().monitorWorkerIntervalMs,
+    15000,
+    60000
+  );
 
   const { createWorkerHealthStore } = require('./worker-health');
 
@@ -902,7 +1001,7 @@ function startMonitorWorker(options = {}) {
     });
   });
 
-  return {
+  const workerInstance = {
     workerId,
 
     ready: startPromise,
@@ -932,8 +1031,13 @@ function startMonitorWorker(options = {}) {
       logger.info('worker', 'monitor worker stopped', {
         workerId
       });
+      if (activeWorkerInstance === workerInstance) {
+        activeWorkerInstance = null;
+      }
     }
   };
+  activeWorkerInstance = workerInstance;
+  return workerInstance;
 }
 
 module.exports = {
@@ -941,5 +1045,7 @@ module.exports = {
   transitionMonitorState,
   runCheck,
   runDueChecks,
-  startMonitorWorker
+  startMonitorWorker,
+  normalizeTimerMs,
+  classifyHealthCheckError
 };

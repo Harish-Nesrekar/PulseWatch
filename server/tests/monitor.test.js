@@ -13,7 +13,9 @@ process.env.DB_USER = process.env.DB_USER || 'root';
 process.env.DB_PASSWORD = process.env.DB_PASSWORD || '';
 
 const {
-  transitionMonitorState
+  transitionMonitorState,
+  normalizeTimerMs,
+  classifyHealthCheckError
 } = require('../src/services/monitor');
 
 test('UP monitor remains UP after a successful check', () => {
@@ -156,4 +158,20 @@ test('default thresholds are used when threshold values are missing', () => {
   assert.equal(firstFailure.nextStatus, 'UP');
   assert.equal(firstFailure.consecutiveFailures, 1);
   assert.equal(firstFailure.transitionedToDown, false);
+});
+
+test('timer values are bounded and reject unsafe values', () => {
+  assert.equal(normalizeTimerMs(15000, 1000, 60000), 15000);
+  assert.equal(normalizeTimerMs(2147483648, 1000, 60000), 60000);
+  assert.equal(normalizeTimerMs(-1, 1000, 60000), 1000);
+  assert.equal(normalizeTimerMs('not-a-number', 1000, 60000), 1000);
+});
+
+test('health-check errors are classified for diagnostics and retries', () => {
+  assert.equal(classifyHealthCheckError('Request timed out'), 'timeout');
+  assert.equal(classifyHealthCheckError('ENOTFOUND example.invalid'), 'dns');
+  assert.equal(classifyHealthCheckError('certificate has expired'), 'tls');
+  assert.equal(classifyHealthCheckError('connect ECONNREFUSED'), 'connection');
+  assert.equal(classifyHealthCheckError('Too many redirects'), 'redirect');
+  assert.equal(classifyHealthCheckError('Private network targets are not allowed'), 'ssrf_blocked');
 });
