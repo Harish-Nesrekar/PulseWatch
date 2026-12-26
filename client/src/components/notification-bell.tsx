@@ -61,6 +61,7 @@ export function NotificationBell({ variant = 'desktop' }: Props) {
   const [items, setItems] = useState<Notification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [busy, setBusy] = useState(false);
 
   const refresh = useCallback(async () => {
@@ -69,9 +70,11 @@ export function NotificationBell({ variant = 'desktop' }: Props) {
 
       setItems(result.items);
       setUnreadCount(result.unreadCount);
+      setLoadError('');
     } catch (error) {
       if (!(error instanceof Error && error.name === 'AbortError')) {
         console.error('Unable to refresh notifications:', error);
+        setLoadError('Unable to load notifications. Please try again.');
       }
     } finally {
       setLoading(false);
@@ -90,9 +93,11 @@ export function NotificationBell({ variant = 'desktop' }: Props) {
 
         setItems(result.items);
         setUnreadCount(result.unreadCount);
+        setLoadError('');
       } catch (error) {
         if (active) {
           console.error('Unable to load notifications:', error);
+          setLoadError('Unable to load notifications. Please try again.');
         }
       } finally {
         if (active) setLoading(false);
@@ -317,6 +322,25 @@ export function NotificationBell({ variant = 'desktop' }: Props) {
               <div className="flex items-center justify-center gap-2 px-4 py-12 text-sm text-[var(--text-muted)]">
                 <Activity className="h-4 w-4 animate-pulse" />
                 Loading notifications...
+              </div>
+            ) : loadError ? (
+              <div className="flex flex-col items-center px-6 py-12 text-center">
+                <span className="mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-[var(--surface-muted)]">
+                  <AlertTriangle className="h-5 w-5 text-[var(--danger)]" />
+                </span>
+                <p className="text-sm font-medium text-[var(--text-primary)]">
+                  Notifications unavailable
+                </p>
+                <p className="mt-1 text-xs text-[var(--text-muted)]">
+                  {loadError}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void refresh()}
+                  className="mt-4 text-xs font-semibold text-[var(--primary-hover)] hover:underline"
+                >
+                  Try again
+                </button>
               </div>
             ) : items.length === 0 ? (
               <div className="flex flex-col items-center px-6 py-12 text-center">

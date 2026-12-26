@@ -107,23 +107,24 @@ async function getWorkerHealth(database, options = {}) {
   }
 
   const [dueRows] = await database.execute(`
-    SELECT COUNT(*) AS due_count
-    FROM monitors
-    WHERE is_active = 1
-      AND (
-        last_checked_at IS NULL
-        OR DATE_ADD(last_checked_at, INTERVAL interval_seconds SECOND)
-          <= UTC_TIMESTAMP(3)
-      )
-      AND (
-        check_lease_until IS NULL
-        OR check_lease_until <= UTC_TIMESTAMP(3)
-      )
-  `);
+  SELECT 1
+  FROM monitors
+  WHERE is_active = 1
+    AND (
+      last_checked_at IS NULL
+      OR DATE_ADD(last_checked_at, INTERVAL interval_seconds SECOND)
+        <= UTC_TIMESTAMP(3)
+    )
+    AND (
+      check_lease_until IS NULL
+      OR check_lease_until <= UTC_TIMESTAMP(3)
+    )
+  LIMIT 1
+`);
 
   return assessWorkerHealth(
     workers[0],
-    Number(dueRows[0]?.due_count || 0),
+    dueRows.length > 0 ? 1 : 0,
     options
   );
 }

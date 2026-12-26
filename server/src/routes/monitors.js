@@ -525,9 +525,9 @@ router.get('/:id/checks', async (req, res) => {
       FROM checks
       WHERE monitor_id = ?
       ORDER BY checked_at DESC
-      LIMIT ${limit}
-      `,
-      [req.params.id]
+     LIMIT ?
+`,
+[req.params.id, limit]
     );
 
     return ok(res, checks);

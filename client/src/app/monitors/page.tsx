@@ -212,6 +212,7 @@ export default function MonitorsPage() {
   const [currentPage, setCurrentPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [actionType, setActionType] = useState<'check' | 'toggle' | 'delete' | null>(null);
   const [actionId, setActionId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -251,6 +252,7 @@ export default function MonitorsPage() {
 
   const handleToggle = async (monitor: Monitor) => {
     setActionId(monitor.id);
+    setActionType('toggle');
     setError('');
 
     try {
@@ -270,11 +272,13 @@ export default function MonitorsPage() {
       );
     } finally {
       setActionId(null);
+      setActionType(null);
     }
   };
 
   const handleCheck = async (monitor: Monitor) => {
     setActionId(monitor.id);
+    setActionType('check');
     setError('');
 
     try {
@@ -292,6 +296,7 @@ export default function MonitorsPage() {
       );
     } finally {
       setActionId(null);
+      setActionType(null);
     }
   };
 
@@ -305,6 +310,7 @@ export default function MonitorsPage() {
     }
 
     setActionId(monitor.id);
+    setActionType('delete');
     setError('');
 
     try {
@@ -324,6 +330,7 @@ export default function MonitorsPage() {
       );
     } finally {
       setActionId(null);
+      setActionType(null);
     }
   };
 
@@ -600,12 +607,24 @@ export default function MonitorsPage() {
                   : 'Add your first website or API endpoint to start monitoring its availability.'}
               </p>
 
-              {!search && (
+              {monitors.length === 0 && !search && statusFilter === 'ALL' ? (
                 <Link href="/monitors/new" className="primary-button mt-5">
                   <Plus className="h-4 w-4" />
                   Create new monitor
                 </Link>
-              )}
+              ) : (search || statusFilter !== 'ALL') ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearch('');
+                    setStatusFilter('ALL');
+                    setCurrentPage(1);
+                  }}
+                  className="action-button mt-5"
+                >
+                  Clear filters
+                </button>
+              ) : null}
             </div>
           ) : (
             <div className="space-y-4">
@@ -715,13 +734,13 @@ export default function MonitorsPage() {
                       <div className="monitor-actions flex flex-wrap items-center gap-2 xl:justify-end">
                         <button
                           type="button"
-                          disabled={busy || !active}
+                          disabled={actionId !== null || !active}
                           onClick={() => handleCheck(monitor)}
                           title="Run an immediate health check"
                           aria-label={`Run health check for ${monitor.name}`}
                           className="run-check-button"
                         >
-                          {busy ? (
+                         {busy && actionType === 'check' ? (
                             <>
                               <Loader2 className="h-3.5 w-3.5 animate-spin" />
                               <span>Checking…</span>
@@ -736,27 +755,33 @@ export default function MonitorsPage() {
 
                         <button
                           type="button"
-                          disabled={busy}
+                          disabled={actionId !== null}
                           onClick={() => handleToggle(monitor)}
                           className="action-button"
                         >
-                          {active ? (
+                          {busy && actionType === 'toggle' ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : active ? (
                             <Pause className="h-3.5 w-3.5" />
                           ) : (
                             <Play className="h-3.5 w-3.5" />
                           )}
-                          {active ? 'Pause' : 'Resume'}
+                          {busy && actionType === 'toggle'
+                            ? 'Updating…'
+                            : active
+                              ? 'Pause'
+                              : 'Resume'}
                         </button>
 
                         <button
                           type="button"
-                          disabled={busy}
+                          disabled={actionId !== null}
                           onClick={() => handleDelete(monitor)}
                           title="Delete monitor"
                           aria-label={`Delete ${monitor.name}`}
                           className="delete-button"
                         >
-                          {busy ? (
+                          {busy && actionType === 'delete' ? (
                             <Loader2 className="h-4 w-4 animate-spin" />
                           ) : (
                             <Trash2 className="h-4 w-4" />

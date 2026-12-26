@@ -1,7 +1,7 @@
 
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import {
   AlertTriangle,
@@ -231,6 +231,7 @@ export default function IncidentsPage() {
   const [resolvingId, setResolvingId] = useState<string | null>(null);
 
   const [error, setError] = useState('');
+  const actionInProgress = acknowledgingId !== null || resolvingId !== null;
 
   useEffect(() => {
     const storedUser = localStorage.getItem('pulsewatch_user');
@@ -243,9 +244,13 @@ export default function IncidentsPage() {
       }
     }
   }, []);
+  const requestInFlight = useRef(false);
 
   const loadIncidents = useCallback(
+
     async (showRefresh = false) => {
+      if (requestInFlight.current) return;
+requestInFlight.current = true;
       if (!showRefresh) {
         setLoading(true);
       }
@@ -265,6 +270,7 @@ export default function IncidentsPage() {
       } finally {
         setLoading(false);
       }
+      requestInFlight.current = false;
     },
     [],
   );
@@ -863,10 +869,7 @@ export default function IncidentsPage() {
                                 onClick={() =>
                                   acknowledgeIncident(incident.id)
                                 }
-                                disabled={
-                                  acknowledgingId === incident.id ||
-                                  resolvingId === incident.id
-                                }
+                                disabled={actionInProgress}
                                 className="action-button action-acknowledge"
                               >
                                 {acknowledgingId === incident.id ? (
@@ -890,10 +893,7 @@ export default function IncidentsPage() {
                                 onClick={() =>
                                   resolveIncident(incident.id)
                                 }
-                                disabled={
-                                  resolvingId === incident.id ||
-                                  acknowledgingId === incident.id
-                                }
+                                disabled={actionInProgress}
                                 className="action-button action-resolve"
                               >
                                 {resolvingId === incident.id ? (
@@ -916,7 +916,9 @@ export default function IncidentsPage() {
                             {isResolved && (
                               <span className="action-button action-recovered">
                                 <CheckCircle2 className="h-4 w-4" />
-                                Recovery verified
+                                {incident.resolution_type === 'AUTOMATIC'
+                                  ? 'Recovery verified'
+                                  : 'Manually resolved'}
                               </span>
                             )}
                           </div>

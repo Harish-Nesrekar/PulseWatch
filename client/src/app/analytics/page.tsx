@@ -176,8 +176,8 @@ function ChartTooltip({ active, payload }: TooltipProps<number, string>) {
 
       <p className="mt-1 text-xs text-slate-500">
         {point.uptime == null
-          ? 'No uptime data'
-          : `${point.uptime.toFixed(2)}% uptime`}
+          ? 'No check data'
+          : `${point.uptime.toFixed(2)}% check success rate`}
       </p>
     </div>
   );
@@ -197,7 +197,7 @@ function MonitorTooltip({ active, payload }: TooltipProps<number, string>) {
       <p className="mt-2 text-sm text-slate-600">
         {monitor.uptime == null
           ? 'No checks recorded'
-          : `${monitor.uptime.toFixed(2)}% uptime`}
+          : `${monitor.uptime.toFixed(2)}% check success rate`}
       </p>
 
       <p className="mt-1 text-xs text-slate-500">
@@ -680,7 +680,7 @@ export default function AnalyticsPage() {
               </h2>
 
               <p className="mt-2 max-w-xl text-sm leading-6 text-slate-600">
-                Explore uptime, response times and incident trends across your monitored services.
+                Explore check success rates, response times and incident trends across your monitored services.
               </p>
             </div>
 
@@ -786,7 +786,7 @@ export default function AnalyticsPage() {
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
                 <Metric
-                  label="Overall uptime"
+                  label="Check success rate"
                   value={
                     summary?.overallUptime == null
                       ? '—'
@@ -838,7 +838,7 @@ export default function AnalyticsPage() {
                   <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-blue-500" />
 
                   <p>
-                    No checks were recorded in this period. Uptime and
+                    No checks were recorded in this period. Check success rate and
                     response-time metrics are unavailable; missing data
                     is not counted as downtime.
                   </p>
@@ -854,7 +854,7 @@ export default function AnalyticsPage() {
                 <section className="dashboard-panel min-w-0">
                   <div className="mb-5 flex items-start justify-between gap-3">
                     <div>
-                      <h2>Uptime over time</h2>
+                      <h2>Check success rate over time</h2>
 
                       <p className="mt-1 text-xs text-slate-500">
                         Availability percentage for each recorded time bucket. The dashed line marks the 99% target.
@@ -950,7 +950,7 @@ export default function AnalyticsPage() {
                           <Line
                             type="linear"
                             dataKey="uptime"
-                            name="Uptime"
+                            name="Check success rate"
                             stroke="var(--chart-uptime)"
                             strokeWidth={3}
                             dot={{ r: 4, fill: '#16834f', stroke: '#ffffff', strokeWidth: 2 }}
@@ -969,13 +969,13 @@ export default function AnalyticsPage() {
                     </div>
                     {uptimePointCount === 1 && (
                       <p className="mt-2 rounded-lg bg-slate-50 px-3 py-2 text-xs leading-5 text-slate-500">
-                        1 recorded time bucket. A trend path will appear when at least two buckets contain uptime data. No values are inferred for missing periods.
+                        1 recorded time bucket. A trend path will appear when at least two buckets contain check data. No values are inferred for missing periods.
                       </p>
                     )}
                     </>
                   ) : (
                     <p className="flex h-64 items-center justify-center text-sm text-slate-500">
-                      No uptime history for this period.
+                      No check history for this period.
                     </p>
                   )}
                 </section>
@@ -1125,7 +1125,7 @@ export default function AnalyticsPage() {
                   <div className="analytics-divider border-b p-5">
                     <div className="flex items-center justify-between gap-3">
                       <div>
-                        <h2>Uptime by monitor</h2>
+                        <h2>Check success rate by monitor</h2>
 
                         <p className="mt-1 text-xs text-slate-500">
                           Recorded availability for each monitor in this period.
@@ -1159,7 +1159,7 @@ export default function AnalyticsPage() {
                               <div
                                 className="h-3 overflow-hidden rounded-full bg-slate-100"
                                 role="img"
-                                aria-label={`${monitor.name}: ${monitor.uptime?.toFixed(2)} percent uptime`}
+                                aria-label={`${monitor.name}: ${monitor.uptime?.toFixed(2)} percent check success rate`}
                               >
                                 <div
                                   className="h-full rounded-full transition-[width] duration-500"
@@ -1344,7 +1344,7 @@ export default function AnalyticsPage() {
                 <BarChart3 className="mt-0.5 h-4 w-4 shrink-0 text-blue-500" />
 
                 <p>
-                  Uptime is calculated as successful checks divided by
+                  Check success rate is calculated as successful checks divided by
                   checks recorded in the selected reporting period.
                 </p>
               </div>

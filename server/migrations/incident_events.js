@@ -1,11 +1,22 @@
+
 module.exports = {
   async up(connection) {
     await connection.query(`
       CREATE TABLE IF NOT EXISTS incident_events (
         id CHAR(36) NOT NULL,
-        incident_id VARCHAR(191) NOT NULL,
+
+        incident_id VARCHAR(191)
+          CHARACTER SET utf8mb4
+          COLLATE utf8mb4_0900_ai_ci
+          NOT NULL,
+
         event_type VARCHAR(32) NOT NULL,
-        actor_user_id VARCHAR(191) NULL,
+
+        actor_user_id VARCHAR(191)
+          CHARACTER SET utf8mb4
+          COLLATE utf8mb4_0900_ai_ci
+          NULL,
+
         message TEXT NULL,
         created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
 

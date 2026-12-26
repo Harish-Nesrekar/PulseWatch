@@ -56,6 +56,20 @@ function waitForRetry(attempt) {
   return new Promise(resolve => setTimeout(resolve, delayMs));
 }
 
+function calculateLeaseSeconds(timeoutMs, attempts, safetyMarginMs = 30000) {
+  const safeTimeout = normalizeTimerMs(timeoutMs, 10000, MAX_TIMER_MS);
+  const safeAttempts = normalizeTimerMs(attempts, 1, 3);
+
+  let retryDelayMs = 0;
+  for (let attempt = 2; attempt <= safeAttempts; attempt += 1) {
+    retryDelayMs += Math.min(250 * (2 ** (attempt - 1)), 2500);
+  }
+
+  return Math.ceil(
+    (safeTimeout * safeAttempts + retryDelayMs + safetyMarginMs) / 1000
+  );
+}
+
 function transitionMonitorState(monitor, checkStatus) {
   const failureThreshold = getThreshold(monitor.failure_threshold, 3);
   const recoveryThreshold = getThreshold(monitor.recovery_threshold, 2);
@@ -177,7 +191,12 @@ async function performHealthCheck(monitor, options = {}) {
   const sendRequest = options.request || requestHeaders;
 
   const started = Date.now();
-  const timeoutMs = getConfig().monitorTimeoutMs;
+  const configuredTimeout = getConfig().monitorTimeoutMs;
+  const timeoutMs = normalizeTimerMs(
+    options.timeoutMs ?? configuredTimeout,
+    configuredTimeout,
+    MAX_MONITOR_TIMEOUT_MS
+  );
   const deadline = started + timeoutMs;
 
   let status = 'DOWN';
@@ -197,15 +216,33 @@ async function performHealthCheck(monitor, options = {}) {
         throw new Error('Request timed out');
       }
 
-      const validation = await validateUrl(target, {
-        timeoutMs: remainingMs
-      });
+      let validationTimer;
+      let validation;
+
+      try {
+        validation = await Promise.race([
+          validateUrl(target, { timeoutMs: remainingMs }),
+          new Promise((resolve, reject) => {
+            validationTimer = setTimeout(
+              () => reject(new Error('Request timed out')),
+              remainingMs
+            );
+          })
+        ]);
+      } finally {
+        clearTimeout(validationTimer);
+      }
+
+      const requestTimeoutMs = deadline - Date.now();
+      if (requestTimeoutMs <= 0) {
+        throw new Error('Request timed out');
+      }
 
       const response = await sendRequest(
         validation.url,
         validation,
         monitor.method || 'GET',
-        Math.max(1, deadline - Date.now())
+        requestTimeoutMs
       );
 
       statusCode = response.statusCode;
@@ -255,8 +292,8 @@ async function performHealthCheck(monitor, options = {}) {
   };
 }
 
-async function acquireCheckLease(monitorId) {
-  const connection = await pool.getConnection();
+async function acquireCheckLease(monitorId, retryAttempts = 1, database = pool) {
+  const connection = await database.getConnection();
 
   try {
     await connection.beginTransaction();
@@ -307,7 +344,7 @@ async function acquireCheckLease(monitorId) {
 
     const leaseToken = randomUUID();
     const timeoutMs = getConfig().monitorTimeoutMs;
-    const leaseSeconds = Math.ceil((timeoutMs + 30000) / 1000);
+    const leaseSeconds = calculateLeaseSeconds(timeoutMs, retryAttempts);
 
     await connection.execute(
       `
@@ -330,14 +367,22 @@ async function acquireCheckLease(monitorId) {
       leaseToken
     };
   } catch (err) {
-    await connection.rollback();
+    try {
+      await connection.rollback();
+    } catch (rollbackError) {
+      logger.error('monitor', 'lease acquisition rollback failed', {
+        monitorId,
+        error: rollbackError
+      });
+    }
+
     throw err;
   } finally {
     connection.release();
   }
 }
-async function saveCheckResult(monitorId, leaseToken, result) {
-  const connection = await pool.getConnection();
+async function saveCheckResult(monitorId, leaseToken, result, database = pool) {
+  const connection = await database.getConnection();
 
   try {
     await connection.beginTransaction();
@@ -701,7 +746,14 @@ async function saveCheckResult(monitorId, leaseToken, result) {
       checkedAt: result.checkedAt
     };
   } catch (err) {
-    await connection.rollback();
+    try {
+      await connection.rollback();
+    } catch (rollbackError) {
+      logger.error('monitor', 'check result rollback failed', {
+        monitorId,
+        error: rollbackError
+      });
+    }
 
     logger.error('monitor', 'check result persistence failed', {
       monitorId,
@@ -713,9 +765,9 @@ async function saveCheckResult(monitorId, leaseToken, result) {
     connection.release();
   }
 }
-async function releaseCheckLease(monitorId, leaseToken) {
+async function releaseCheckLease(monitorId, leaseToken, database = pool) {
   try {
-    await pool.execute(
+    await database.execute(
       `
       UPDATE monitors
       SET
@@ -736,8 +788,14 @@ async function releaseCheckLease(monitorId, leaseToken) {
 
 async function runCheck(monitor, options = {}) {
   const monitorId = monitor.id;
+  const attempts = normalizeTimerMs(
+    options.retryAttempts ?? getConfig().monitorRetryAttempts,
+    1,
+    3
+  );
 
-  const lease = await acquireCheckLease(monitorId);
+  const database = options.database || pool;
+  const lease = await acquireCheckLease(monitorId, attempts, database);
 
   if (!lease.acquired) {
     return {
@@ -747,11 +805,6 @@ async function runCheck(monitor, options = {}) {
   }
 
   try {
-    const attempts = normalizeTimerMs(
-      options.retryAttempts ?? getConfig().monitorRetryAttempts,
-      1,
-      3
-    );
 
     let result = await performHealthCheck(monitor, options);
 
@@ -777,10 +830,11 @@ async function runCheck(monitor, options = {}) {
     return await saveCheckResult(
       monitorId,
       lease.leaseToken,
-      result
+      result,
+      database
     );
   } catch (err) {
-    await releaseCheckLease(monitorId, lease.leaseToken);
+    await releaseCheckLease(monitorId, lease.leaseToken, database);
     throw err;
   }
 }
@@ -804,7 +858,13 @@ async function runDueChecks(options = {}) {
 
       const [dueMonitors] = await database.execute(
         `
-        SELECT *
+        SELECT
+  id,
+  url,
+  method,
+  expected_status,
+  last_checked_at,
+  interval_seconds
         FROM monitors
         WHERE
           is_active = 1
@@ -847,7 +907,9 @@ async function runDueChecks(options = {}) {
       await Promise.all(
         dueMonitors.map(async monitor => {
           try {
-            const result = await (options.runCheck || runCheck)(monitor);
+            const result = await (options.runCheck || runCheck)(monitor, {
+              database
+            });
 
             if (result?.saved) {
               await options.onCheckCompleted?.(monitor, result);
@@ -1020,12 +1082,11 @@ function startMonitorWorker(options = {}) {
 
       await startPromise;
 
-      await healthStore.markStopping?.();
-
       if (cycleInFlight) {
         await cycleInFlight;
       }
 
+      await healthStore.markStopping?.();
       await healthStore.stop?.();
 
       logger.info('worker', 'monitor worker stopped', {
@@ -1047,5 +1108,9 @@ module.exports = {
   runDueChecks,
   startMonitorWorker,
   normalizeTimerMs,
-  classifyHealthCheckError
+  calculateLeaseSeconds,
+  classifyHealthCheckError,
+  acquireCheckLease,
+  saveCheckResult,
+  releaseCheckLease
 };
