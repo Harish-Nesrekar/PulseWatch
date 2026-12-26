@@ -17,13 +17,20 @@ function sanitize(value, key = '', seen = new WeakSet()) {
   if (seen.has(value)) return '[Circular]';
   seen.add(value);
 
-  if (value instanceof Error) {
-    const error = { name: value.name };
+   if (value instanceof Error) {
+    const error = {
+      name: value.name,
+      message: sanitizeString(value.message || '')
+    };
+
     if (value.code) error.code = sanitize(value.code, 'code', seen);
-    if (process.env.NODE_ENV !== 'production') {
-      error.message = sanitizeString(value.message || '');
-      if (value.stack) error.stack = sanitizeString(value.stack);
+    if (value.errno) error.errno = value.errno;
+    if (value.syscall) error.syscall = sanitizeString(value.syscall);
+
+    if (process.env.NODE_ENV !== 'production' && value.stack) {
+      error.stack = sanitizeString(value.stack);
     }
+
     return error;
   }
 
