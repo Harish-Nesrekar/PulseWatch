@@ -11,25 +11,21 @@ function runtimeConfig() {
   return configure(process.env);
 }
 
-function migrationConnectionOptions(config, environment = process.env) {
-  if (!environment.MIGRATION_DB_USER || !environment.MIGRATION_DB_PASSWORD) {
-    throw new Error('MIGRATION_DB_USER and MIGRATION_DB_PASSWORD are required for migration commands.');
-  }
-  if (environment.MIGRATION_DB_USER === config.dbUser) {
-    throw new Error('MIGRATION_DB_USER must be distinct from the runtime DB_USER.');
+function migrationConnectionOptions(config) {
+  if (!config.dbUser || !config.dbPassword) {
+    throw new Error('Runtime database credentials are required for migrations.');
   }
 
   return {
     host: config.dbHost,
     port: config.dbPort,
-    user: environment.MIGRATION_DB_USER,
-    password: environment.MIGRATION_DB_PASSWORD,
+    user: config.dbUser,
+    password: config.dbPassword,
     database: config.dbName,
     ...(config.dbSsl ? { ssl: config.dbSsl } : {}),
     charset: 'utf8mb4'
   };
 }
-
 function parseArguments(args, requiredKeys) {
   const parsed = new Map();
   for (let index = 0; index < args.length; index += 2) {

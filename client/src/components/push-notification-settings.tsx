@@ -13,7 +13,7 @@ import {
 } from '@/lib/push-notifications';
 
 
-type PushState = 'loading' | 'enabled' | 'disabled' | 'unsupported';
+type PushState = 'loading' | 'enabled' | 'disabled' | 'unsupported' | 'error';
 
 export function PushNotificationSettings() {
   const [status, setStatus] = useState<PushState>('loading');
@@ -42,7 +42,7 @@ export function PushNotificationSettings() {
         setPermission(Notification.permission);
         setStatus(subscription ? 'enabled' : 'disabled');
       } catch {
-        if (active) setStatus('disabled');
+        if (active) setStatus('error');
       }
     }
 
@@ -146,6 +146,12 @@ async function handleEnable() {
                 </span>
               )}
 
+              {status === 'error' && (
+                <span role="alert" className="text-rose-600">
+                  Could not check browser subscription. Reload Settings to try again.
+                </span>
+              )}
+
               {permission === 'denied' && (
                 <span className="text-rose-600">
                   Browser permission is blocked. Change it in browser settings.
@@ -165,13 +171,13 @@ async function handleEnable() {
               <Loader2 className="h-4 w-4 animate-spin" />
               Checking...
             </button>
-          ) : status === 'unsupported' ? (
+          ) : status === 'unsupported' || status === 'error' ? (
             <button
               type="button"
               disabled
               className="settings-save-button"
             >
-              Not supported
+              {status === 'unsupported' ? 'Not supported' : 'Status unavailable'}
             </button>
           ) : status === 'enabled' ? (
             <button

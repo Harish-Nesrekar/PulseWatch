@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -436,7 +436,7 @@ function ChartTooltip({ active, payload }: TooltipProps<number, string>) {
       </p>
       <div className="mt-2 flex items-center justify-between gap-4">
         <span className="text-xs text-muted">
-          {point.uptime === null ? 'No status data' : `${point.uptime.toFixed(2)}% uptime`}
+          {point.uptime === null ? 'No status data' : `${point.uptime.toFixed(2)}% check success rate`}
         </span>
         <StatusBadge status={statusForPoint(point)} />
       </div>
@@ -453,7 +453,7 @@ function UptimeTooltip({ active, payload }: TooltipProps<number, string>) {
       <p className="font-medium text-primary">{formatDate(point.bucket)}</p>
       <div className="mt-2 flex items-center justify-between gap-4">
         <span className="text-sm text-secondary">
-          {point.uptime === null ? 'No checks recorded' : `${point.uptime.toFixed(2)}% uptime`}
+          {point.uptime === null ? 'No checks recorded' : `${point.uptime.toFixed(2)}% check success rate`}
         </span>
         <StatusBadge status={statusForPoint(point)} />
       </div>
@@ -514,28 +514,47 @@ export default function DashboardPage() {
   const [rangeLoading, setRangeLoading] = useState(false);
   const [rangeError, setRangeError] = useState('');
   const reduceMotion = useReducedMotion();
+const dashboardRequestInFlight = useRef<AbortSignal | null>(null);
 
-  const loadDashboard = useCallback(async (refresh = false, signal?: AbortSignal) => {
-    if (!refresh) setLoading(true);
-    setError('');
+ const loadDashboard = useCallback(async (refresh = false, signal?: AbortSignal) => {
+  if (
+    dashboardRequestInFlight.current &&
+    !dashboardRequestInFlight.current.aborted
+  ) {
+    return;
+  }
 
-    try {
-      const [dashboard, session] = await Promise.all([
-        dashboardApi.get(signal),
-        api<{ user: AuthUser }>('/auth/me', { signal }),
-      ]);
+  dashboardRequestInFlight.current = signal ?? null;
+
+  if (!refresh) setLoading(true);
+  setError('');
+
+  try {
+    const [dashboard, session] = await Promise.all([
+      dashboardApi.get(signal),
+      api<{ user: AuthUser }>('/auth/me', { signal }),
+    ]);
+
+    if (!signal?.aborted) {
       setData(dashboard);
       setUser(session.user);
-    } catch (err) {
-      if (!signal?.aborted) {
-        setError(err instanceof Error ? err.message : 'Unable to load dashboard.');
-      }
-    } finally {
-      if (!signal?.aborted) {
-        setLoading(false);
-      }
     }
-  }, []);
+  } catch (err) {
+    if (!signal?.aborted) {
+      setError(
+        err instanceof Error ? err.message : 'Unable to load dashboard.'
+      );
+    }
+  } finally {
+    if (dashboardRequestInFlight.current === (signal ?? null)) {
+      dashboardRequestInFlight.current = null;
+    }
+
+    if (!signal?.aborted) {
+      setLoading(false);
+    }
+  }
+}, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -930,7 +949,7 @@ export default function DashboardPage() {
               [
                 <StatCard
                   key="uptime"
-                  label="Overall uptime"
+                  label="Check success rate"
                   value={stats.overallUptime}
                   suffix="%"
                   decimals={2}
@@ -939,7 +958,7 @@ export default function DashboardPage() {
                   tone="green"
                   trend={uptimeTrend}
                   sparkline={statsTimeline.map(point => point.uptime)}
-                  sparklineLabel="Recorded uptime trend"
+                  sparklineLabel="Recorded check success rate trend"
                 />,
                 <StatCard
                   key="monitors"
@@ -1038,7 +1057,7 @@ export default function DashboardPage() {
             >
               <div className="dashboard-panel__header">
                 <div>
-                  <h3 className="font-semibold text-primary">Uptime overview</h3>
+                  <h3 className="font-semibold text-primary">Check success rate</h3>
                   <p className="mt-1 text-xs text-muted">
                     Availability history · {range === '24h' ? 'hourly' : 'daily'} checks
                   </p>
@@ -1092,7 +1111,7 @@ export default function DashboardPage() {
                         <Line
                           type="monotone"
                           dataKey="healthyUptime"
-                          name="Healthy uptime"
+                          name="High check success rate"
                           stroke="#16834f"
                           strokeWidth={2.4}
                           dot={false}
@@ -1105,7 +1124,7 @@ export default function DashboardPage() {
                         <Line
                           type="monotone"
                           dataKey="warningUptime"
-                          name="Warning uptime"
+                          name="Moderate check success rate"
                           stroke="#d97706"
                           strokeWidth={2.4}
                           dot={{ r: 2.5, fill: '#d97706', strokeWidth: 0 }}
@@ -1118,7 +1137,7 @@ export default function DashboardPage() {
                         <Line
                           type="monotone"
                           dataKey="downUptime"
-                          name="Degraded uptime"
+                          name="Low check success rate"
                           stroke="#dc2626"
                           strokeWidth={2.6}
                           dot={{ r: 2.5, fill: '#dc2626', strokeWidth: 0 }}
@@ -1138,7 +1157,7 @@ export default function DashboardPage() {
               ) : (
                 <div className="chart-empty">
                   <Activity className="h-5 w-5 text-muted" aria-hidden="true" />
-                  <p>No uptime checks were recorded in this period.</p>
+                  <p>No checks were recorded in this period.</p>
                 </div>
               )}
             </motion.section>

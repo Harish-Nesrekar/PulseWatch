@@ -4,6 +4,14 @@ const logger = require('../utils/logger');
 const HEARTBEAT_INTERVAL_MS = 10000;
 const HEARTBEAT_STALE_MS = 45000;
 const MIN_PROGRESS_STALE_MS = 120000;
+const MAX_TIMER_MS = 2147483647;
+
+function normalizeTimerMs(value, fallback) {
+  const number = Number(value);
+  return Number.isSafeInteger(number) && number >= 1
+    ? Math.min(number, MAX_TIMER_MS)
+    : fallback;
+}
 
 function age(value, now) {
   if (value === null || value === undefined) return null;
@@ -99,30 +107,34 @@ async function getWorkerHealth(database, options = {}) {
   }
 
   const [dueRows] = await database.execute(`
-    SELECT COUNT(*) AS due_count
-    FROM monitors
-    WHERE is_active = 1
-      AND (
-        last_checked_at IS NULL
-        OR DATE_ADD(last_checked_at, INTERVAL interval_seconds SECOND)
-          <= UTC_TIMESTAMP(3)
-      )
-      AND (
-        check_lease_until IS NULL
-        OR check_lease_until <= UTC_TIMESTAMP(3)
-      )
-  `);
+  SELECT 1
+  FROM monitors
+  WHERE is_active = 1
+    AND (
+      last_checked_at IS NULL
+      OR DATE_ADD(last_checked_at, INTERVAL interval_seconds SECOND)
+        <= UTC_TIMESTAMP(3)
+    )
+    AND (
+      check_lease_until IS NULL
+      OR check_lease_until <= UTC_TIMESTAMP(3)
+    )
+  LIMIT 1
+`);
 
   return assessWorkerHealth(
     workers[0],
-    Number(dueRows[0]?.due_count || 0),
+    dueRows.length > 0 ? 1 : 0,
     options
   );
 }
 
 function createWorkerHealthStore(database, options = {}) {
   const workerId = options.workerId || randomUUID();
-  const heartbeatIntervalMs = options.heartbeatIntervalMs || HEARTBEAT_INTERVAL_MS;
+  const heartbeatIntervalMs = normalizeTimerMs(
+    options.heartbeatIntervalMs,
+    HEARTBEAT_INTERVAL_MS
+  );
   let heartbeatTimer;
   let started = false;
   let stopped = false;
@@ -247,8 +259,11 @@ function createWorkerHealthStore(database, options = {}) {
 }
 
 function startWorkerHealthWatchdog(options) {
-  const intervalMs = options.intervalMs ?? 15000;
-  const startupGraceMs = options.startupGraceMs ?? HEARTBEAT_STALE_MS;
+  const intervalMs = normalizeTimerMs(options.intervalMs, 15000);
+  const startupGraceMs = normalizeTimerMs(
+    options.startupGraceMs,
+    HEARTBEAT_STALE_MS
+  );
   const now = options.now || Date.now;
   const startedAt = now();
   const readHealth = options.readHealth || (() => getWorkerHealth(
@@ -330,5 +345,6 @@ module.exports = {
   assessWorkerHealth,
   createWorkerHealthStore,
   getWorkerHealth,
-  startWorkerHealthWatchdog
+  startWorkerHealthWatchdog,
+  normalizeTimerMs
 };

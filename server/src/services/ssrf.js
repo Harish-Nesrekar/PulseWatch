@@ -138,8 +138,13 @@ async function validatePublicUrl(raw, options = {}) {
   }
 
   if (
-    !addresses.length ||
-    addresses.some(({ address }) => isPrivate(address))
+    !Array.isArray(addresses) ||
+    addresses.length === 0 ||
+    addresses.some(entry => {
+      if (!entry || typeof entry.address !== 'string') return true;
+      const family = net.isIP(entry.address);
+      return !family || family !== entry.family || isPrivate(entry.address);
+    })
   ) {
     throw new Error(
       'Private or reserved network targets are not allowed'

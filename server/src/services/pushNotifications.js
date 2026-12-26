@@ -101,9 +101,18 @@ async function claimNextDelivery() {
 
     const [claimedRows] = await connection.execute(
       `
-      SELECT id, notification_id, user_id, attempts
+      SELECT
+        id,
+        notification_id,
+        user_id,
+        attempts,
+        DATE_FORMAT(
+          locked_at,
+          '%Y-%m-%d %H:%i:%s.%f'
+        ) AS lockToken
       FROM push_delivery_outbox
       WHERE id = ?
+        AND status = 'PROCESSING'
       LIMIT 1
       `,
       [deliveryId]
@@ -120,8 +129,8 @@ async function claimNextDelivery() {
   }
 }
 
-async function markDeliverySent(deliveryId) {
-  await pool.execute(
+async function markDeliverySent(delivery) {
+  const [result] = await pool.execute(
     `
     UPDATE push_delivery_outbox
     SET
@@ -130,23 +139,28 @@ async function markDeliverySent(deliveryId) {
       locked_at = NULL,
       last_error = NULL
     WHERE id = ?
+      AND status = 'PROCESSING'
+      AND DATE_FORMAT(
+        locked_at,
+        '%Y-%m-%d %H:%i:%s.%f'
+      ) = ?
     `,
-    [deliveryId]
+    [delivery.id, delivery.lockToken]
   );
+
+  return result.affectedRows === 1;
 }
 
 async function markDeliveryFailed(delivery, error) {
   const terminal = delivery.attempts >= MAX_ATTEMPTS;
-
   const status = terminal ? 'FAILED' : 'PENDING';
-
   const retryMinutes = getRetryDelayMinutes(delivery.attempts);
 
   const safeError = String(
     error?.message || 'Push delivery failed'
   ).slice(0, 1000);
 
-  await pool.execute(
+  const [result] = await pool.execute(
     `
     UPDATE push_delivery_outbox
     SET
@@ -158,16 +172,31 @@ async function markDeliveryFailed(delivery, error) {
       ),
       last_error = ?
     WHERE id = ?
+      AND status = 'PROCESSING'
+      AND DATE_FORMAT(
+        locked_at,
+        '%Y-%m-%d %H:%i:%s.%f'
+      ) = ?
     `,
-    [status, retryMinutes, safeError, delivery.id]
+    [
+      status,
+      retryMinutes,
+      safeError,
+      delivery.id,
+      delivery.lockToken
+    ]
   );
 
-  if (terminal) {
+  const updated = result.affectedRows === 1;
+
+  if (updated && terminal) {
     logger.error('push', 'push delivery permanently failed', {
       deliveryId: delivery.id,
       attempts: delivery.attempts
     });
   }
+
+  return updated;
 }
 
 async function deliverToSubscriptions(delivery) {
@@ -278,7 +307,10 @@ async function processPendingPushDeliveries() {
   logger.info('push', 'push delivery processor invoked');
 
   if (!configureVapid()) {
-    logger.warn('push', 'push delivery skipped: VAPID configuration missing');
+    logger.warn(
+      'push',
+      'push delivery skipped: VAPID configuration missing'
+    );
     return;
   }
 
@@ -293,7 +325,19 @@ async function processPendingPushDeliveries() {
       if (!delivery) return;
 
       await deliverToSubscriptions(delivery);
-      await markDeliverySent(delivery.id);
+
+      const markedSent = await markDeliverySent(delivery);
+
+      if (!markedSent) {
+        logger.warn(
+          'push',
+          'delivery claim expired before completion',
+          {
+            deliveryId: delivery.id
+          }
+        );
+        continue;
+      }
 
       logger.info('push', 'push delivery completed', {
         deliveryId: delivery.id,
@@ -302,12 +346,29 @@ async function processPendingPushDeliveries() {
     } catch (error) {
       if (delivery) {
         try {
-          await markDeliveryFailed(delivery, error);
+          const markedFailed = await markDeliveryFailed(
+            delivery,
+            error
+          );
+
+          if (!markedFailed) {
+            logger.warn(
+              'push',
+              'delivery failure not recorded because claim is no longer owned',
+              {
+                deliveryId: delivery.id
+              }
+            );
+          }
         } catch (updateError) {
-          logger.error('push', 'failed to update delivery status', {
-            deliveryId: delivery.id,
-            error: updateError
-          });
+          logger.error(
+            'push',
+            'failed to update delivery status',
+            {
+              deliveryId: delivery.id,
+              error: updateError
+            }
+          );
         }
       }
 

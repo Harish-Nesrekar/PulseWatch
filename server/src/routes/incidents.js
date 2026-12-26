@@ -4,6 +4,7 @@ const router = require('express').Router();
 const { pool } = require('../db');
 const auth = require('../middleware/auth');
 const { ok, fail } = require('../utils/http');
+const { persistIncidentEvent } = require('../services/incident-events');
 
 // Protect all incident routes.
 router.use(auth);
@@ -114,12 +115,43 @@ router.get('/:id/history', async (req, res) => {
   }
 });
 
+// GET /api/incidents/:id/events
+// Returns the audit timeline for an incident owned by the logged-in user.
+router.get('/:id/events', async (req, res) => {
+  try {
+    const [events] = await pool.execute(
+      `
+      SELECT
+        e.id,
+        e.incident_id,
+        e.event_type,
+        e.actor_user_id,
+        e.message,
+        e.created_at
+      FROM incident_events e
+      INNER JOIN incidents i ON i.id = e.incident_id
+      WHERE i.id = ?
+        AND i.user_id = ?
+      ORDER BY e.created_at ASC, e.id ASC
+      LIMIT 200
+      `,
+      [req.params.id, req.user.userId]
+    );
+
+    return ok(res, events);
+  } catch (error) {
+    console.error('Get incident events error:', error);
+    return fail(res, 'Unable to load incident events', 500);
+  }
+});
+
 // POST /api/incidents/:id/acknowledge
 // Acknowledges an open incident without resolving it.
 router.post('/:id/acknowledge', async (req, res) => {
-  const connection = await pool.getConnection();
+  let connection;
 
   try {
+    connection = await pool.getConnection();
     const userId = req.user.userId;
     const incidentId = req.params.id;
 
@@ -175,6 +207,13 @@ router.post('/:id/acknowledge', async (req, res) => {
       [userId, incidentId, userId]
     );
 
+    await persistIncidentEvent(connection, {
+      incidentId,
+      eventType: 'ACKNOWLEDGED',
+      actorUserId: userId,
+      message: 'Incident acknowledged'
+    });
+
     await connection.commit();
 
     return ok(res, {
@@ -182,13 +221,19 @@ router.post('/:id/acknowledge', async (req, res) => {
       incidentId
     });
   } catch (error) {
-    await connection.rollback();
+    if (connection) {
+      try {
+        await connection.rollback();
+      } catch (rollbackError) {
+        console.error('Acknowledge incident rollback error:', rollbackError);
+      }
+    }
 
     console.error('Acknowledge incident error:', error);
 
     return fail(res, 'Unable to acknowledge incident', 500);
   } finally {
-    connection.release();
+    connection?.release();
   }
 });
 
@@ -204,9 +249,10 @@ router.post('/:id/resolve', async (req, res) => {
     return fail(res, 'Resolution note must be 1000 characters or fewer', 422);
   }
 
-  const connection = await pool.getConnection();
+  let connection;
 
   try {
+    connection = await pool.getConnection();
     await connection.beginTransaction();
 
     const [incidents] = await connection.execute(
@@ -254,6 +300,13 @@ router.post('/:id/resolve', async (req, res) => {
       ]
     );
 
+    await persistIncidentEvent(connection, {
+      incidentId: req.params.id,
+      eventType: 'RESOLVED',
+      actorUserId: req.user.userId,
+      message: note?.trim() || 'Incident manually resolved'
+    });
+
     await connection.commit();
 
     return ok(res, {
@@ -261,11 +314,18 @@ router.post('/:id/resolve', async (req, res) => {
       incidentId: req.params.id
     });
   } catch (error) {
-    await connection.rollback();
+    if (connection) {
+      try {
+        await connection.rollback();
+      } catch (rollbackError) {
+        console.error('Resolve incident rollback error:', rollbackError);
+      }
+    }
+
     console.error('Resolve incident error:', error);
     return fail(res, 'Unable to resolve incident', 500);
   } finally {
-    connection.release();
+    connection?.release();
   }
 });
 

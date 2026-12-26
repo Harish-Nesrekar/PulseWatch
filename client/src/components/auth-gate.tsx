@@ -4,9 +4,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import {
-  Activity,
   AlertCircle,
-  Loader2,
   RefreshCw,
   ShieldCheck,
 } from 'lucide-react';
@@ -117,43 +115,11 @@ export function AuthGate({
       </main>
     );
   }
-
+  // Keep protected content hidden until authentication is verified,
+  // without displaying an intrusive full-screen verification card.
   return (
     <main
-      aria-label="Verifying session"
-      aria-live="polite"
-      className="auth-gate flex min-h-screen items-center justify-center px-5 py-10"
-    >
-      <div className="auth-gate-card w-full max-w-sm rounded-3xl border border-white/70 bg-white/75 px-8 py-10 text-center shadow-2xl shadow-indigo-900/10 backdrop-blur-2xl">
-        <div className="mx-auto mb-6 flex h-16 w-16 items-center justify-center rounded-2xl border border-indigo-100 bg-indigo-50 text-indigo-600 shadow-sm">
-          <Activity size={30} strokeWidth={1.8} />
-        </div>
-
-        <div className="mb-2 flex items-center justify-center gap-2">
-          <ShieldCheck size={15} className="text-indigo-500" />
-          <span className="text-xs font-semibold uppercase tracking-[0.18em] text-indigo-600">
-            PulseWatch Security
-          </span>
-        </div>
-
-        <h1 className="text-xl font-bold tracking-tight text-slate-900">
-          Verifying your session
-        </h1>
-
-        <p className="mt-2 text-sm leading-6 text-slate-500">
-          Securely checking your authentication before loading your
-          workspace.
-        </p>
-
-        <div className="mt-7 flex items-center justify-center gap-2 text-sm font-medium text-indigo-600">
-          <Loader2 size={17} className="animate-spin" />
-          Please wait...
-        </div>
-
-        <div className="mt-7 h-1.5 overflow-hidden rounded-full bg-indigo-50">
-          <div className="auth-gate-progress h-full w-1/2 rounded-full bg-gradient-to-r from-indigo-500 via-violet-500 to-sky-400" />
-        </div>
-      </div>
-    </main>
-  );
-}
+      aria-busy="true"
+      className="min-h-screen bg-[#f8fafc]"
+    />
+  );}

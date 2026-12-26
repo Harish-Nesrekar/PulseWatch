@@ -30,6 +30,7 @@ type IncidentDetails = {
   resolved_at: string | null;
   acknowledged_at: string | null;
   resolution_note: string | null;
+  resolution_type?: string | null;
   monitor_name: string;
   monitor_url: string;
 };
@@ -52,7 +53,16 @@ function formatDate(value: string | null) {
 
   return Number.isNaN(date.getTime())
     ? 'Unknown'
-    : date.toLocaleString();
+    : new Intl.DateTimeFormat('en-IN', {
+        timeZone: 'Asia/Kolkata',
+        day: 'numeric',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: true,
+      }).format(date);
 }
 
 function getStatusStyles(status: string) {
@@ -78,7 +88,7 @@ function getStatusStyles(status: string) {
         badge: 'bg-rose-50 text-rose-700 border-rose-200',
         dot: 'bg-rose-500',
         icon: AlertCircle,
-        label: status || 'Open',
+        label: status.toUpperCase() === 'OPEN' ? 'Open' : status,
       };
   }
 }
@@ -364,7 +374,7 @@ export default function IncidentDetailsPage() {
                         className={`h-2.5 w-2.5 rounded-full ${statusStyles?.dot ?? 'bg-slate-400'}`}
                       />
                       <span className="text-sm font-semibold text-slate-900">
-                        {incident.status}
+                        {statusStyles?.label ?? incident.status}
                       </span>
                     </div>
                   </div>
@@ -413,9 +423,18 @@ export default function IncidentDetailsPage() {
                   )}
 
                   {/* Resolution note */}
-                  {incident.resolution_note && (
+                  {(incident.resolution_type || incident.resolution_note) && (
                     <div className="detail-cell sm:col-span-2">
-                      <p className="detail-label">RESOLUTION NOTE</p>
+                      <p className="detail-label">RESOLUTION DETAILS</p>
+                      {incident.resolution_type && (
+                        <p className="mt-2 text-sm font-semibold text-emerald-800">
+                          {incident.resolution_type === 'AUTOMATIC'
+                            ? 'Automatically verified recovery'
+                            : incident.resolution_type === 'MANUAL'
+                              ? 'Manually resolved'
+                              : incident.resolution_type}
+                        </p>
+                      )}
                       <div className="mt-3 rounded-xl border border-emerald-100 bg-emerald-50/70 p-4">
                         <div className="flex items-start gap-2.5">
                           <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
